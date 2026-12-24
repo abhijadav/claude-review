@@ -1,8 +1,8 @@
 {
   "name": "claude-review",
-  "displayName": "Claude Review",
-  "description": "Unofficial. Review agent changes and accept or reject them block by block. Not affiliated with Anthropic.",
-  "version": "0.9.0",
+  "displayName": "Claude Review: Accept or Reject Claude Code Changes",
+  "description": "Unofficial. Diff viewer to review Claude Code and AI agent changes: accept or reject by block or file, with undo. Not affiliated with Anthropic.",
+  "version": "0.9.1",
   "publisher": "abhijadav",
   "engines": {
     "vscode": "^1.85.0"
@@ -264,11 +264,16 @@
   "keywords": [
     "claude",
     "claude code",
-    "diff",
-    "review",
+    "claude review",
     "accept",
     "reject",
-    "agent"
+    "diff",
+    "code review",
+    "review changes",
+    "ai",
+    "agent",
+    "antigravity",
+    "undo"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -276,5 +281,13 @@
       "description": "Runs Git on the project and can add hooks to it."
     },
     "virtualWorkspaces": false
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/abhijadav/claude-review.git"
+  },
+  "homepage": "https://github.com/abhijadav/claude-review#readme",
+  "bugs": {
+    "url": "https://github.com/abhijadav/claude-review/issues"
   }
 }
