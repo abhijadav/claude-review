@@ -3,7 +3,7 @@
   "displayName": "Claude Review",
   "description": "Unofficial. Review agent changes and accept or reject them block by block. Not affiliated with Anthropic.",
   "version": "0.9.0",
-  "publisher": "local",
+  "publisher": "abhijadav",
   "engines": {
     "vscode": "^1.85.0"
   },
