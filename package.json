@@ -1,0 +1,280 @@
+{
+  "name": "claude-review",
+  "displayName": "Claude Review",
+  "description": "Unofficial. Review agent changes and accept or reject them block by block. Not affiliated with Anthropic.",
+  "version": "0.9.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "test": "node test/core.test.js"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "claudeReview.open",
+        "title": "Open File",
+        "category": "Claude Review"
+      },
+      {
+        "command": "claudeReview.diff",
+        "title": "Show Diff",
+        "category": "Claude Review",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "claudeReview.accept",
+        "title": "Accept File",
+        "category": "Claude Review",
+        "icon": "$(check)"
+      },
+      {
+        "command": "claudeReview.reject",
+        "title": "Reject File",
+        "category": "Claude Review",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "claudeReview.acceptAll",
+        "title": "Accept All",
+        "category": "Claude Review",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "claudeReview.rejectAll",
+        "title": "Reject All",
+        "category": "Claude Review",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "claudeReview.refresh",
+        "title": "Refresh",
+        "category": "Claude Review",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeReview.installHooks",
+        "title": "Set Up Claude Code Hooks",
+        "category": "Claude Review",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "claudeReview.acceptHunk",
+        "title": "Accept Block",
+        "category": "Claude Review"
+      },
+      {
+        "command": "claudeReview.rejectHunk",
+        "title": "Reject Block",
+        "category": "Claude Review"
+      },
+      {
+        "command": "claudeReview.previousFile",
+        "title": "Previous Changed File",
+        "category": "Claude Review",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "claudeReview.previousChange",
+        "title": "Previous Change",
+        "category": "Claude Review",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "claudeReview.nextChange",
+        "title": "Next Change",
+        "category": "Claude Review",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "claudeReview.nextFile",
+        "title": "Next Changed File",
+        "category": "Claude Review",
+        "icon": "$(chevron-right)"
+      },
+      {
+        "command": "claudeReview.undoReject",
+        "title": "Undo Last Reject",
+        "category": "Claude Review",
+        "icon": "$(redo)"
+      },
+      {
+        "command": "claudeReview.acceptCurrentBlock",
+        "title": "Accept Block at Cursor",
+        "category": "Claude Review",
+        "icon": "$(check)"
+      },
+      {
+        "command": "claudeReview.rejectCurrentBlock",
+        "title": "Reject Block at Cursor",
+        "category": "Claude Review",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "claudeReview.removeHooks",
+        "title": "Remove Claude Code Hooks",
+        "category": "Claude Review",
+        "icon": "$(trash)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claudeReview",
+          "title": "Claude Review",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeReview": [
+        {
+          "id": "claudeReview.files",
+          "name": "Changed Files"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "claudeReview.acceptAll",
+          "when": "view == claudeReview.files",
+          "group": "navigation@1"
+        },
+        {
+          "command": "claudeReview.rejectAll",
+          "when": "view == claudeReview.files",
+          "group": "navigation@2"
+        },
+        {
+          "command": "claudeReview.refresh",
+          "when": "view == claudeReview.files",
+          "group": "navigation@3"
+        },
+        {
+          "command": "claudeReview.installHooks",
+          "when": "view == claudeReview.files",
+          "group": "setup"
+        },
+        {
+          "command": "claudeReview.undoReject",
+          "when": "view == claudeReview.files && claudeReview.canUndo",
+          "group": "navigation@0"
+        },
+        {
+          "command": "claudeReview.removeHooks",
+          "when": "view == claudeReview.files",
+          "group": "setup"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "claudeReview.diff",
+          "when": "viewItem == change",
+          "group": "inline@1"
+        },
+        {
+          "command": "claudeReview.accept",
+          "when": "viewItem == change",
+          "group": "inline@2"
+        },
+        {
+          "command": "claudeReview.reject",
+          "when": "viewItem == change",
+          "group": "inline@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "claudeReview.open",
+          "when": "false"
+        },
+        {
+          "command": "claudeReview.acceptHunk",
+          "when": "false"
+        },
+        {
+          "command": "claudeReview.rejectHunk",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "claudeReview.nextChange",
+        "key": "shift+alt+j",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.previousChange",
+        "key": "shift+alt+k",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.nextFile",
+        "key": "shift+alt+l",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.previousFile",
+        "key": "shift+alt+h",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.acceptCurrentBlock",
+        "key": "shift+alt+y",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.rejectCurrentBlock",
+        "key": "shift+alt+n",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.accept",
+        "key": "shift+alt+enter",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.reject",
+        "key": "shift+alt+backspace",
+        "when": "claudeReview.reviewing"
+      },
+      {
+        "command": "claudeReview.undoReject",
+        "key": "shift+alt+u",
+        "when": "claudeReview.canUndo"
+      }
+    ]
+  },
+  "preview": true,
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "author": {
+    "name": "Abhi J"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "diff",
+    "review",
+    "accept",
+    "reject",
+    "agent"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Runs Git on the project and can add hooks to it."
+    },
+    "virtualWorkspaces": false
+  }
+}
