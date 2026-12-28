@@ -289,6 +289,51 @@ h.onPreTool('s', 'busy');
 assert.throws(() => h.undoPrompt(latest.id), /running a tool/);
 h.onTool('s', 'busy');
 
+// Cleanup drops unused versions and keeps everything still needed
+const trash = path.join(tmp, 'cleanup');
+fs.mkdirSync(trash);
+const c = new Store(trash);
+const cw = (x) => fs.writeFileSync(path.join(trash, 'f.txt'), x);
+const exists = (sha) => { try { c.git(['cat-file', '-e', sha]); return true; } catch { return false; } };
+const shaOf = () => c.entry(c.snapshot(), 'f.txt').sha;
+cw('start\n');
+c.onPrompt('s', 'p');
+c.onPreTool('s', '1'); cw('by claude\n'); c.onTool('s', '1'); c.onStop('s');
+const inHistory = shaOf();
+c.acceptAll();
+c.onPreTool('s', '2');
+cw('passing version nobody needs\n');
+const unused = shaOf();
+cw('to be rejected\n');
+c.onTool('s', '2');
+const rejected = shaOf();
+c.reject('f.txt');
+fs.writeFileSync(path.join(c.dir, 'edit.1.deadbeef'), 'x');
+fs.utimesSync(path.join(c.dir, 'edit.1.deadbeef'), 0, 0);
+// a store of a project deleted long ago, and one deleted recently
+const abandoned = (name, age) => {
+  const dir = path.join(process.env.CLAUDE_REVIEW_HOME, name);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'root'), path.join(tmp, 'no-such-project'));
+  const t = new Date(Date.now() - age * 86400000);
+  fs.utimesSync(path.join(dir, 'root'), t, t);
+  return dir;
+};
+const stale = abandoned('a'.repeat(16), 100);
+const recent = abandoned('b'.repeat(16), 5);
+const report = c.cleanup({ force: true, expire: 'now' });
+assert.ok(report.before > 0 && report.after > 0);
+assert.ok(!exists(unused), 'unused version removed');
+assert.ok(exists(inHistory) && exists(rejected), 'history and undo versions kept');
+assert.ok(!fs.existsSync(path.join(c.dir, 'edit.1.deadbeef')));
+assert.ok(!fs.existsSync(stale) && fs.existsSync(recent) && fs.existsSync(s.dir));
+c.undoReject();
+assert.strictEqual(fs.readFileSync(path.join(trash, 'f.txt'), 'utf8'), 'to be rejected\n');
+assert.strictEqual(c.changes().length, 1);
+assert.deepStrictEqual(c.undoPrompt(c.prompts()[0].id), { files: ['f.txt'], skipped: [] });
+assert.strictEqual(fs.readFileSync(path.join(trash, 'f.txt'), 'utf8'), 'start\n');
+assert.strictEqual(c.cleanup(), null); // not again the same day
+
 // Requirement checks
 const { available } = require('../src/requirements');
 const { hasHooks } = require('../src/hooks-config');

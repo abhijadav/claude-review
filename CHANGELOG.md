@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.12.0
+- Old snapshots are cleaned up daily, with a "Clean Up Snapshots" command
+
 ## 0.11.1
 - Screenshots in the listing
 

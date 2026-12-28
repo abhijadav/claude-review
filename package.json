@@ -2,7 +2,7 @@
   "name": "claude-review",
   "displayName": "Claude Review: Accept or Reject Claude Code Changes",
   "description": "Unofficial. Diff viewer to review Claude Code and AI agent changes: accept or reject by block or file, with undo. Not affiliated with Anthropic.",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "publisher": "abhijadav",
   "engines": {
     "vscode": "^1.85.0"
@@ -137,6 +137,12 @@
         "title": "Undo This File From Prompt",
         "category": "Claude Review",
         "icon": "$(discard)"
+      },
+      {
+        "command": "claudeReview.cleanUp",
+        "title": "Clean Up Snapshots",
+        "category": "Claude Review",
+        "icon": "$(trash)"
       }
     ],
     "viewsContainers": {
@@ -189,6 +195,11 @@
         },
         {
           "command": "claudeReview.removeHooks",
+          "when": "view == claudeReview.files",
+          "group": "setup"
+        },
+        {
+          "command": "claudeReview.cleanUp",
           "when": "view == claudeReview.files",
           "group": "setup"
         }

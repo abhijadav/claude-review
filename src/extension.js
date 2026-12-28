@@ -403,7 +403,22 @@ function activate(context) {
     if (files.length) offerUndo(`Undid the changes in ${files.length} file(s).`);
   };
 
+  // In a worker of its own, so review actions do not wait for it.
+  const cleanUp = async (force) => {
+    const cleaner = createClient(root);
+    try {
+      return await cleaner.call('cleanup', { force });
+    } finally {
+      cleaner.dispose();
+    }
+  };
+  const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
   const commands = {
+    cleanUp: run(async () => {
+      const result = await cleanUp(true);
+      vscode.window.showInformationMessage(`Claude Review: snapshots for this project went from ${mb(result.before)} to ${mb(result.after)}.`);
+    }),
     openHistory: async (node) => {
       await useInlineDiff();
       const uri = (entry) => vscode.Uri.from({ scheme: PAST, path: '/' + node.path, query: entry?.sha || '' });
@@ -521,6 +536,8 @@ function activate(context) {
   );
   setReviewing();
   refresh().then(offerSetup);
+  const cleanLater = setTimeout(() => cleanUp(false).catch(() => {}), 30000);
+  context.subscriptions.push({ dispose: () => clearTimeout(cleanLater) });
   if (hasHooks(root) && !available('node')) showMissing('node', NEEDS_NODE);
 }
 

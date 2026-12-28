@@ -69,6 +69,10 @@ If you and Claude edit the same lines, the file is marked "has your edits" and y
 - Files written by a background command after it returns are counted as yours, so they are not listed.
 - Changes by other agents in the same project are counted as yours once Claude Code has run there.
 
+## Disk space
+Once a day, file versions that review, undo and history no longer need are removed. Data for a project
+folder that no longer exists is removed after 90 days unused. **Claude Review: Clean Up Snapshots** runs it now.
+
 ## Undo a reject
 Use "Undo reject" in the bottom bar. The last 20 rejects are kept.
 

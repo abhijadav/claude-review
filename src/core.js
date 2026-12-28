@@ -30,6 +30,30 @@ class Store {
     this.dir = path.join(HOME_DIR, id);
     this.gitDir = path.join(this.dir, 'git');
     this.init();
+    // Remembered so cleanup can tell when a project no longer exists.
+    fs.writeFileSync(path.join(this.dir, 'root'), this.root);
+  }
+
+  // Drop file versions nothing refers to any more. Runs at most once a day unless forced.
+  // Does not hold the lock during `git gc`, so hooks are not kept waiting.
+  cleanup({ force = false, expire = '1.hour.ago' } = {}) {
+    const marker = path.join(this.dir, 'cleaned');
+    const day = 24 * 60 * 60 * 1000;
+    if (!force && fs.existsSync(marker) && Date.now() - fs.statSync(marker).mtimeMs < day) return null;
+    const before = size(this.dir);
+    // The saved index must stay readable, so give its tree a ref too.
+    this.lock(() => this.setRef('refs/review/work', this.snapshot()));
+    this.git(['gc', '--quiet', `--prune=${expire}`]);
+    for (const name of fs.readdirSync(this.dir)) {
+      if (!/^[a-z]+\.\d+\.[0-9a-f]{8}$/.test(name)) continue; // left behind by an interrupted run
+      const file = path.join(this.dir, name);
+      try { if (Date.now() - fs.statSync(file).mtimeMs > day) fs.rmSync(file, { force: true }); } catch {}
+    }
+    removeAbandoned(this.dir);
+    const log = path.join(HOME_DIR, 'hook-errors.log');
+    if (fs.existsSync(log) && fs.statSync(log).size > 1024 * 1024) fs.rmSync(log);
+    fs.writeFileSync(marker, '');
+    return { before, after: size(this.dir) };
   }
 
   git(args, { index, input, allow = [0], magic = false } = {}) {
@@ -687,6 +711,30 @@ class Store {
       });
       this.touched([file]);
     });
+  }
+}
+
+function size(dir) {
+  let total = 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, e.name);
+    try { total += e.isDirectory() ? size(file) : fs.lstatSync(file).size; } catch {}
+  }
+  return total;
+}
+
+// Stores of projects that are gone and were not opened for 90 days.
+function removeAbandoned(keep) {
+  for (const name of fs.readdirSync(HOME_DIR)) {
+    const dir = path.join(HOME_DIR, name);
+    if (!/^[0-9a-f]{16}$/.test(name) || dir === keep) continue;
+    try {
+      const record = path.join(dir, 'root');
+      const idle = Date.now() - fs.statSync(record).mtimeMs;
+      if (idle > 90 * 24 * 60 * 60 * 1000 && !fs.existsSync(fs.readFileSync(record, 'utf8'))) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch {} // no record (older version): leave it
   }
 }
 
