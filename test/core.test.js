@@ -241,6 +241,54 @@ const fresh = JSON.parse(fs.readFileSync(conf, 'utf8'));
 assert.ok(!hooksOutdated(root) && fresh.hooks.PreToolUse.length === 1 && fresh.hooks.PostToolUse.length === 1);
 assert.deepStrictEqual(fresh.permissions.allow, ['x']);
 
+// History by prompt
+const past = path.join(tmp, 'history');
+fs.mkdirSync(past);
+const hw = (f, x) => fs.writeFileSync(path.join(past, f), x);
+const hr = (f) => fs.readFileSync(path.join(past, f), 'utf8');
+const hh = (f) => fs.existsSync(path.join(past, f));
+hw('code.js', body());
+hw('gone.js', 'bye\n');
+const h = new Store(past);
+const tool = (id, fn) => { h.onPreTool('s', id); fn(); h.onTool('s', id); };
+
+h.onPrompt('s', 'first request\nmore detail');
+tool('1', () => hw('code.js', body({ 1: 'first' })));
+hw('code.js', body({ 1: 'first', 5: 'mine between' }));
+tool('2', () => { hw('code.js', body({ 1: 'first', 5: 'mine between', 9: 'first again' })); hw('new.js', 'n\n'); fs.rmSync(path.join(past, 'gone.js')); });
+h.onStop('s');
+h.onPrompt('s', 'just a question');
+h.onPrompt('s', 'second request');
+tool('3', () => hw('code.js', body({ 1: 'first', 3: 'second', 5: 'mine between', 9: 'first again' })));
+h.onStop('s');
+let [latest, earlier] = h.prompts();
+assert.deepStrictEqual(h.prompts().map((p) => p.title), ['second request', 'first request']);
+assert.deepStrictEqual(earlier.files.map((f) => f.path).sort(), ['code.js', 'gone.js', 'new.js']);
+h.acceptAll();
+
+// Undo the older prompt: your edit and the later prompt stay
+let result = h.undoPrompt(earlier.id);
+assert.deepStrictEqual(result.skipped, []);
+assert.strictEqual(hr('code.js'), body({ 3: 'second', 5: 'mine between' }));
+assert.strictEqual(hr('gone.js'), 'bye\n');
+assert.ok(!hh('new.js'));
+assert.deepStrictEqual(h.changes(), []); // your action, not a change to review
+assert.match(h.onPrompt('s', 'next'), /undo of the prompt "first request"/);
+assert.ok(h.prompts().find((p) => p.id === earlier.id).files.every((f) => f.undone));
+h.undoReject(); // the undo itself can be undone
+assert.strictEqual(hr('code.js'), body({ 1: 'first', 3: 'second', 5: 'mine between', 9: 'first again' }));
+assert.ok(hh('new.js') && !hh('gone.js'));
+h.acceptAll();
+
+// Overlapping later edits are never overwritten
+hw('code.js', body({ 1: 'first', 3: 'rewritten by me', 5: 'mine between', 9: 'first again' }));
+result = h.undoPrompt(latest.id);
+assert.deepStrictEqual(result, { files: [], skipped: ['code.js'] });
+assert.match(hr('code.js'), /rewritten by me/);
+h.onPreTool('s', 'busy');
+assert.throws(() => h.undoPrompt(latest.id), /running a tool/);
+h.onTool('s', 'busy');
+
 // Requirement checks
 const { available } = require('../src/requirements');
 const { hasHooks } = require('../src/hooks-config');

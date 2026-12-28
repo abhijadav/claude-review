@@ -2,7 +2,7 @@
   "name": "claude-review",
   "displayName": "Claude Review: Accept or Reject Claude Code Changes",
   "description": "Unofficial. Diff viewer to review Claude Code and AI agent changes: accept or reject by block or file, with undo. Not affiliated with Anthropic.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publisher": "abhijadav",
   "engines": {
     "vscode": "^1.85.0"
@@ -120,6 +120,23 @@
         "title": "Remove Claude Code Hooks",
         "category": "Claude Review",
         "icon": "$(trash)"
+      },
+      {
+        "command": "claudeReview.openHistory",
+        "title": "Show Change From Prompt",
+        "category": "Claude Review"
+      },
+      {
+        "command": "claudeReview.undoPrompt",
+        "title": "Undo This Prompt",
+        "category": "Claude Review",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "claudeReview.undoPromptFile",
+        "title": "Undo This File From Prompt",
+        "category": "Claude Review",
+        "icon": "$(discard)"
       }
     ],
     "viewsContainers": {
@@ -136,6 +153,10 @@
         {
           "id": "claudeReview.files",
           "name": "Changed Files"
+        },
+        {
+          "id": "claudeReview.history",
+          "name": "History by Prompt"
         }
       ]
     },
@@ -187,6 +208,16 @@
           "command": "claudeReview.reject",
           "when": "viewItem == change",
           "group": "inline@3"
+        },
+        {
+          "command": "claudeReview.undoPrompt",
+          "when": "viewItem == prompt",
+          "group": "inline"
+        },
+        {
+          "command": "claudeReview.undoPromptFile",
+          "when": "viewItem == promptFile",
+          "group": "inline"
         }
       ],
       "commandPalette": [
@@ -200,6 +231,18 @@
         },
         {
           "command": "claudeReview.rejectHunk",
+          "when": "false"
+        },
+        {
+          "command": "claudeReview.openHistory",
+          "when": "false"
+        },
+        {
+          "command": "claudeReview.undoPrompt",
+          "when": "false"
+        },
+        {
+          "command": "claudeReview.undoPromptFile",
           "when": "false"
         }
       ]

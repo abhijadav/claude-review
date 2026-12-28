@@ -42,6 +42,11 @@ These work while a review tab is open.
 `.env`, key and certificate files, and common credential files are never copied into the snapshot store,
 so changes to them are not shown for review.
 
+## History by prompt
+The sidebar lists what Claude changed for each of your last 50 prompts. Undo a whole prompt or one file of it.
+Later edits are kept; a file where they overlap the undo is left unchanged. It needs the hooks, and records
+only changes made while Claude is running a tool. The first line of each prompt is saved in `~/.claude-review`.
+
 ## Your own edits
 With the hooks set up, only what changes while Claude is running a tool is listed for review.
 If you and Claude edit the same lines, the file is marked "has your edits" and you are warned before rejecting.

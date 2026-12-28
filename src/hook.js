@@ -9,7 +9,7 @@ try {
   const store = new Store(process.env.CLAUDE_PROJECT_DIR || event.cwd);
   const { hook_event_name: name, session_id: session = '', tool_use_id: id = '' } = event;
   // On a new prompt, stdout is added to Claude's context.
-  if (name === 'UserPromptSubmit') fs.writeSync(1, store.onPrompt(session));
+  if (name === 'UserPromptSubmit') fs.writeSync(1, store.onPrompt(session, event.prompt));
   else if (name === 'PreToolUse') store.onPreTool(session, id);
   else if (name === 'Stop') store.onStop(session);
   else store.onTool(session, id);

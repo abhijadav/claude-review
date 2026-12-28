@@ -6,6 +6,7 @@ const { installHooks, removeHooks, copyRuntime, hasHooks, hooksOutdated } = requ
 const { available, DOWNLOAD } = require('./requirements');
 
 const SCHEME = 'claude-review';
+const PAST = 'claude-history'; // separate, so history tabs are not treated as review tabs
 
 async function showMissing(program, message) {
   const choice = await vscode.window.showErrorMessage(`Claude Review: ${message}`, 'Download', 'Reload Window');
@@ -73,6 +74,33 @@ function activate(context) {
         item.tooltip = `${c.path} (${{ A: 'new', D: 'deleted' }[c.status] || 'modified'})`;
         item.contextValue = 'change';
         item.command = { command: 'claudeReview.open', title: 'Open', arguments: [c] };
+        return item;
+      },
+    },
+  });
+
+  let prompts = [];
+  const historyChanged = new vscode.EventEmitter();
+  const historyTree = vscode.window.createTreeView('claudeReview.history', {
+    treeDataProvider: {
+      onDidChangeTreeData: historyChanged.event,
+      getChildren: (item) => (item ? (item.files || []).map((f) => ({ ...f, prompt: item.id })) : prompts),
+      getTreeItem: (node) => {
+        if (node.files) {
+          const item = new vscode.TreeItem(node.title, vscode.TreeItemCollapsibleState.Collapsed);
+          const undone = node.files.every((f) => f.undone);
+          const time = new Date(node.time).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+          item.id = node.id;
+          item.description = `${undone ? 'undone · ' : ''}${node.files.length} file(s) · ${time}`;
+          item.tooltip = node.title;
+          item.contextValue = undone ? 'undonePrompt' : 'prompt';
+          return item;
+        }
+        const item = new vscode.TreeItem(fileUri(node.path));
+        const what = !node.before ? 'new' : !node.after ? 'deleted' : 'edited';
+        item.description = `${node.undone ? 'undone · ' : ''}${what}`;
+        item.contextValue = node.undone ? 'undoneFile' : 'promptFile';
+        item.command = { command: 'claudeReview.openHistory', title: 'Open', arguments: [node] };
         return item;
       },
     },
@@ -168,7 +196,7 @@ function activate(context) {
   const scan = async () => {
     let last;
     try {
-      [changes, last] = await Promise.all([api.call('changes'), api.call('lastReject')]);
+      [changes, last, prompts] = await Promise.all([api.call('changes'), api.call('lastReject'), api.call('prompts')]);
       failed = false;
     } catch (e) {
       if (!failed) vscode.window.showErrorMessage(`Claude Review: ${e.message}`);
@@ -186,6 +214,8 @@ function activate(context) {
     tree.badge = { value: changes.length, tooltip: `${changes.length} file(s) to review` };
     tree.message = changes.length ? undefined : 'No changes to review.';
     treeChanged.fire();
+    historyTree.message = prompts.length ? undefined : 'Changes made from your next prompts appear here.';
+    historyChanged.fire();
     lensChanged.fire();
     for (const doc of vscode.workspace.textDocuments) {
       if (doc.uri.scheme === SCHEME) contentChanged.fire(doc.uri);
@@ -362,7 +392,25 @@ function activate(context) {
     vscode.commands.executeCommand('setContext', 'claudeReview.reviewing', reviewing);
   };
 
+  const undoHistory = async (id, file, title) => {
+    const what = file ? `the changes to ${file} from` : 'everything changed by';
+    if (!(await confirm(`Undo ${what} the prompt "${title}"? Later edits are kept.`, 'Undo'))) return;
+    ensureSaved(file ? [file] : prompts.find((p) => p.id === id).files.map((f) => f.path));
+    const { files, skipped } = await api.call('undoPrompt', id, file);
+    if (skipped.length) {
+      vscode.window.showWarningMessage(`Left unchanged, because later edits overlap: ${skipped.join(', ')}`);
+    }
+    if (files.length) offerUndo(`Undid the changes in ${files.length} file(s).`);
+  };
+
   const commands = {
+    openHistory: async (node) => {
+      await useInlineDiff();
+      const uri = (entry) => vscode.Uri.from({ scheme: PAST, path: '/' + node.path, query: entry?.sha || '' });
+      return vscode.commands.executeCommand('vscode.diff', uri(node.before), uri(node.after), `${path.posix.basename(node.path)} (that prompt)`);
+    },
+    undoPrompt: run((node) => undoHistory(node.id, undefined, node.title)),
+    undoPromptFile: run((node) => undoHistory(node.prompt, node.path, prompts.find((p) => p.id === node.prompt).title)),
     acceptCurrentBlock: () => currentBlock('acceptHunk'),
     rejectCurrentBlock: () => currentBlock('rejectHunk'),
     removeHooks: run(async () => {
@@ -432,7 +480,7 @@ function activate(context) {
   const onFile = (uri) => ignore.test(rel(uri)) || soon();
 
   context.subscriptions.push(
-    api, tree, added, removed, note, watcher,
+    api, historyTree, tree, added, removed, note, watcher,
     watcher.onDidChange(onFile),
     watcher.onDidCreate(onFile),
     watcher.onDidDelete(onFile),
@@ -448,6 +496,10 @@ function activate(context) {
         const content = await api.call('baseContent', uri.path.slice(1));
         return content ? Buffer.from(content).toString() : '';
       },
+    }),
+    vscode.workspace.registerTextDocumentContentProvider(PAST, {
+      provideTextDocumentContent: async (uri) =>
+        uri.query ? Buffer.from(await api.call('blob', uri.query)).toString() : '',
     }),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, {
       onDidChangeCodeLenses: lensChanged.event,

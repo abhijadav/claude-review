@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.0
+- History by prompt: see what each request changed, and undo one prompt or one file of it
+
 ## 0.10.0
 - Your own edits are no longer listed with Claude's changes, and reject leaves them alone
 - A warning when you and Claude edited the same lines

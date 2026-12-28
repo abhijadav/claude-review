@@ -86,6 +86,8 @@ class Store {
         return r.files.length;
       });
       this.saveJournal(journal);
+      for (const p of this.history().list) this.git(['update-ref', '-d', `refs/review/history/${p.id}`]);
+      fs.rmSync(path.join(this.dir, 'history.json'), { force: true });
       this.git(['prune', '--expire=now']);
       fs.renameSync(next, file);
     });
@@ -268,8 +270,120 @@ class Store {
     this.setRef(AFTER, this.withEntries(after, files.map((f) => [f, this.entry(current, f)])));
   }
 
+  // History by prompt: what Claude changed for each thing you asked.
+  history() {
+    try { return JSON.parse(fs.readFileSync(path.join(this.dir, 'history.json'), 'utf8')); } catch {
+      return { list: [], current: {} };
+    }
+  }
+
+  saveHistory(history) {
+    const file = this.tmp('history');
+    fs.writeFileSync(file, JSON.stringify(history), { mode: 0o600 });
+    fs.renameSync(file, path.join(this.dir, 'history.json'));
+  }
+
+  startPrompt(session, prompt) {
+    const history = this.history();
+    const title = String(prompt || '').trim().split('\n')[0].slice(0, 80) || '(no text)';
+    const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    history.list = history.list.filter((p) => Object.keys(p.files).length); // prompts that changed nothing
+    history.list.push({ id, time: Date.now(), title, files: {} });
+    history.current[session] = id;
+    while (history.list.length > 50) this.git(['update-ref', '-d', `refs/review/history/${history.list.shift().id}`]);
+    this.saveHistory(history);
+  }
+
+  // Note what changed between two snapshots as Claude's work for the session's current prompt.
+  // Each file keeps its separate steps, so your edits between them survive an undo.
+  record(session, from, to) {
+    if (!from || from === to) return;
+    const history = this.history();
+    const prompt = history.list.find((p) => p.id === history.current[session]);
+    const files = prompt ? this.paths(from, to) : [];
+    if (!files.length) return;
+    for (const file of files) {
+      const steps = (prompt.files[file] = prompt.files[file] || []);
+      const before = this.entry(from, file);
+      const after = this.entry(to, file);
+      const last = steps[steps.length - 1];
+      if (last && JSON.stringify(last.after) === JSON.stringify(before)) last.after = after;
+      else steps.push({ before, after });
+    }
+    this.keep(prompt);
+    this.saveHistory(history);
+  }
+
+  // A ref holding every version a prompt refers to, so Git never prunes them.
+  keep(prompt) {
+    const empty = this.git(['mktree'], { input: '' }).toString().trim();
+    const entries = Object.values(prompt.files).flat()
+      .flatMap((s) => [s.before, s.after])
+      .filter((e) => e && e.mode !== '160000')
+      .map((e, i) => [String(i), e]);
+    this.setRef(`refs/review/history/${prompt.id}`, this.withEntries(empty, entries));
+  }
+
+  prompts() {
+    return this.history().list
+      .filter((p) => Object.keys(p.files).length)
+      .reverse()
+      .map((p) => ({
+        id: p.id, time: p.time, title: p.title,
+        files: Object.entries(p.files).map(([file, steps]) => ({
+          path: file, before: steps[0].before, after: steps[steps.length - 1].after, undone: !!p.undone?.includes(file),
+        })),
+      }));
+  }
+
+  blob(sha) { return this.git(['cat-file', 'blob', sha]); }
+
+  // Reverse one prompt's changes (or one file of it). Edits made since are kept;
+  // a file where they overlap is left alone and reported.
+  undoPrompt(id, only) {
+    return this.lock(() => {
+      const state = this.state();
+      if (Object.keys(state.running).length) throw new Error('Claude is running a tool. Try again when it has finished.');
+      this.sync();
+      const history = this.history();
+      const prompt = history.list.find((p) => p.id === id);
+      if (!prompt) throw new Error('That prompt is no longer in the history.');
+      const current = this.snapshot();
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const writes = [];
+      const skipped = [];
+      for (const [file, steps] of Object.entries(prompt.files)) {
+        if ((only && file !== only) || prompt.undone?.includes(file)) continue;
+        const now = this.entry(current, file);
+        let next = now;
+        let clash = false;
+        for (const { before, after } of [...steps].reverse()) {
+          if (same(next, after)) next = before;
+          else {
+            const merged = next && after && before ? this.merge(next, after, before) : null;
+            if (!merged) { clash = true; break; }
+            next = merged;
+          }
+        }
+        if (clash) skipped.push(file);
+        else writes.push([file, next]);
+      }
+      const files = writes.map(([file]) => file);
+      if (files.length) {
+        this.recorded(files, `undo of the prompt ${JSON.stringify(prompt.title)}`, () => writes.forEach(([f, e]) => this.write(f, e)));
+        // An undo is your own action: it is not listed as a new change of Claude's.
+        const fresh = this.state();
+        this.absorb(this.snapshot(), fresh);
+        this.saveState(fresh);
+        prompt.undone = [...(prompt.undone || []), ...files];
+        this.saveHistory(history);
+      }
+      return { files, skipped };
+    });
+  }
+
   // Returns a note for Claude about rejects it has not heard of yet.
-  onPrompt(session) {
+  onPrompt(session, prompt) {
     return this.lock(() => {
       const state = this.state();
       const current = this.snapshot();
@@ -278,6 +392,7 @@ class Store {
       // A tool that never reported back was interrupted: its edits stay up for review.
       const interrupted = !!state.running[session];
       delete state.running[session];
+      if (interrupted) this.record(session, after, current);
       if (!base) this.setRef(BASE, current);
       else if (after && !interrupted && !Object.keys(state.running).length) {
         if (state.precise) this.absorb(current, state);
@@ -288,6 +403,7 @@ class Store {
         }
       }
       this.setRef(AFTER, current);
+      this.startPrompt(session, prompt);
       state.live = state.sessions.includes(session);
       this.saveState(state);
       return this.takeNotice();
@@ -313,7 +429,11 @@ class Store {
     this.lock(() => {
       const state = this.state();
       this.baseline();
-      this.setRef(AFTER, this.snapshot());
+      const before = this.ref(AFTER);
+      const current = this.snapshot();
+      // Without a report before the tool, your edits could be mixed in: keep those out of history.
+      if ((state.running[session] || []).includes(id)) this.record(session, before, current);
+      this.setRef(AFTER, current);
       const left = (state.running[session] || []).filter((x) => x !== id);
       if (left.length) state.running[session] = left;
       else delete state.running[session];
@@ -328,6 +448,7 @@ class Store {
       const current = this.snapshot();
       const interrupted = !!state.running[session];
       delete state.running[session];
+      if (interrupted) this.record(session, this.ref(AFTER), current);
       if (state.precise && !interrupted && !Object.keys(state.running).length) this.absorb(current, state);
       else this.setRef(AFTER, current);
       this.saveState(state);
