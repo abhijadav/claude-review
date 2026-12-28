@@ -6,6 +6,20 @@
 
 Review changes made by Claude Code (or any agent) and accept or reject them.
 
+## Screenshots
+
+Old lines in red, new lines in green, with **Accept** and **Reject** above each block:
+
+![Reviewing a change block by block](media/screenshots/review.png)
+
+**History by prompt:** see what each request changed, and undo it:
+
+![History by prompt panel](media/screenshots/history.png)
+
+The bottom bar:
+
+![Accept all, Reject all and navigation buttons](media/screenshots/toolbar.png)
+
 ## Requirements
 - Git, for snapshots. The extension shows a message if it is missing.
 - Node.js, for the Claude Code hooks.

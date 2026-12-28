@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.1
+- Screenshots in the listing
+
 ## 0.11.0
 - History by prompt: see what each request changed, and undo one prompt or one file of it
 
