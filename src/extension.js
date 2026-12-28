@@ -2,7 +2,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { createClient } = require('./client');
-const { installHooks, removeHooks, copyRuntime, hasHooks } = require('./hooks-config');
+const { installHooks, removeHooks, copyRuntime, hasHooks, hooksOutdated } = require('./hooks-config');
 const { available, DOWNLOAD } = require('./requirements');
 
 const SCHEME = 'claude-review';
@@ -69,7 +69,7 @@ function activate(context) {
         const item = new vscode.TreeItem(fileUri(c.path));
         const folderName = path.posix.dirname(c.path);
         const counts = c.binary ? 'binary' : `+${c.added} -${c.removed}`;
-        item.description = `${counts}  ${folderName === '.' ? '' : folderName}`;
+        item.description = `${c.mixed ? '⚠ has your edits  ' : ''}${counts}  ${folderName === '.' ? '' : folderName}`;
         item.tooltip = `${c.path} (${{ A: 'new', D: 'deleted' }[c.status] || 'modified'})`;
         item.contextValue = 'change';
         item.command = { command: 'claudeReview.open', title: 'Open', arguments: [c] };
@@ -329,6 +329,12 @@ function activate(context) {
 
   // Ask once per project, so setup does not depend on finding a menu item.
   const offerSetup = async () => {
+    if (hooksOutdated(root)) {
+      const update = await vscode.window.showInformationMessage(
+        'Claude Review: update the Claude Code hooks, so your own edits are kept out of the review?', 'Update');
+      if (update) await run(setUpHooks)();
+      return;
+    }
     if (hasHooks(root) || context.workspaceState.get('noSetupPrompt')) return;
     const choice = await vscode.window.showInformationMessage(
       'Claude Review: set up Claude Code for this project? This adds hooks to .claude/settings.local.json.',
@@ -379,7 +385,8 @@ function activate(context) {
       if (!find(file)) return;
       await review(file, async () => {
         ensureSaved([file]);
-        if (!(await confirm(`Undo all changes in ${file}?`, 'Reject'))) return;
+        const warning = find(file)?.mixed ? ' You edited the same lines, so your edits there will be undone too.' : '';
+        if (!(await confirm(`Undo all changes in ${file}?${warning}`, 'Reject'))) return;
         await api.call('reject', file);
         offerUndo(`Rejected changes in ${file}.`);
       });
@@ -393,7 +400,9 @@ function activate(context) {
       const files = changes.map((c) => c.path);
       if (!files.length) return;
       ensureSaved(files);
-      if (await confirm(`Undo all changes in ${files.length} file(s)? New files will be deleted.`, 'Reject all')) {
+      const mixed = changes.filter((c) => c.mixed).length;
+      const warning = mixed ? ` ${mixed} of them include your own edits to the same lines, which will be undone too.` : '';
+      if (await confirm(`Undo all changes in ${files.length} file(s)? New files will be deleted.${warning}`, 'Reject all')) {
         await api.call('rejectFiles', files);
         offerUndo(`Rejected changes in ${files.length} file(s).`);
       }
@@ -450,7 +459,8 @@ function activate(context) {
           const line = Math.min(h.newStart, doc.lineCount - 1);
           const range = new vscode.Range(line, 0, line, 0);
           const lens = (title, command) => new vscode.CodeLens(range, { title, command: `claudeReview.${command}`, arguments: [file, h] });
-          return [lens(`$(check) Accept (${i + 1}/${list.length})`, 'acceptHunk'), lens('$(discard) Reject', 'rejectHunk')];
+          const reject = find(file)?.mixed ? '$(warning) Reject (file has your edits)' : '$(discard) Reject';
+          return [lens(`$(check) Accept (${i + 1}/${list.length})`, 'acceptHunk'), lens(reject, 'rejectHunk')];
         });
       },
     }),

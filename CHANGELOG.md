@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+- Your own edits are no longer listed with Claude's changes, and reject leaves them alone
+- A warning when you and Claude edited the same lines
+- Existing projects are asked to update their hooks
+
 ## 0.9.1
 - Clearer name, description and search keywords
 - Links to the source code and issue tracker

@@ -42,6 +42,14 @@ These work while a review tab is open.
 `.env`, key and certificate files, and common credential files are never copied into the snapshot store,
 so changes to them are not shown for review.
 
+## Your own edits
+With the hooks set up, only what changes while Claude is running a tool is listed for review.
+If you and Claude edit the same lines, the file is marked "has your edits" and you are warned before rejecting.
+
+- Edits you make while a tool is running are counted as Claude's.
+- Files written by a background command after it returns are counted as yours, so they are not listed.
+- Changes by other agents in the same project are counted as yours once Claude Code has run there.
+
 ## Undo a reject
 Use "Undo reject" in the bottom bar. The last 20 rejects are kept.
 

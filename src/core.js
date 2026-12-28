@@ -194,33 +194,150 @@ class Store {
     }
   }
 
-  // Before a new prompt: absorb your own edits into the baseline,
-  // but keep files the agent changed that you have not reviewed yet.
+  // Hook bookkeeping.
+  //   precise: a session reports before each tool call, so your edits can be told apart
+  //   live:    it is safe to absorb edits seen between hooks (from the editor's refresh)
+  //   running: tool calls in progress, by session; mixed: files where both edited the same lines
+  state() {
+    const empty = { precise: false, live: false, sessions: [], running: {}, mixed: [] };
+    try { return { ...empty, ...JSON.parse(fs.readFileSync(path.join(this.dir, 'state.json'), 'utf8')) }; } catch {
+      return empty;
+    }
+  }
+
+  saveState(state) {
+    const file = this.tmp('state');
+    fs.writeFileSync(file, JSON.stringify(state));
+    fs.renameSync(file, path.join(this.dir, 'state.json'));
+  }
+
+  // Everything that changed since AFTER was made by you: move it into the baseline.
+  absorb(current, state) {
+    const last = this.ref(AFTER);
+    const base = this.ref(BASE);
+    if (!last || !base) return;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const updates = [];
+    for (const file of this.paths(last, current)) {
+      const b = this.entry(base, file);
+      const l = this.entry(last, file);
+      const n = this.entry(current, file);
+      if (same(b, l) || !n) updates.push([file, n]); // nothing of Claude's pending, or you deleted it
+      else if (!same(b, n)) {
+        const merged = this.merge(b, l, n);
+        if (merged) updates.push([file, merged]);
+        else if (!state.mixed.includes(file)) state.mixed.push(file);
+      }
+    }
+    if (updates.length) this.setRef(BASE, this.withEntries(base, updates));
+    this.setRef(AFTER, current);
+  }
+
+  // Apply your edit (last -> now) to the baseline. Null when it overlaps Claude's.
+  merge(base, last, now) {
+    if (![base, last, now].every((e) => e && e.mode.startsWith('100'))) return null;
+    const files = [base, last, now].map((e) => {
+      const file = this.tmp('merge');
+      fs.writeFileSync(file, this.git(['cat-file', 'blob', e.sha]));
+      return file;
+    });
+    try {
+      const out = this.git(['merge-file', '-p', '-q', ...files]); // throws on conflict
+      const sha = this.git(['hash-object', '-w', '--stdin', '--no-filters'], { input: out }).toString().trim();
+      return { mode: now.mode, sha };
+    } catch {
+      return null;
+    } finally {
+      files.forEach((f) => fs.rmSync(f, { force: true }));
+    }
+  }
+
+  // Pick up your latest edits, unless a tool of Claude's could be writing right now.
+  sync() {
+    const state = this.state();
+    if (!state.live || Object.keys(state.running).length) return;
+    this.absorb(this.snapshot(), state);
+    this.saveState(state);
+  }
+
+  // Files the extension itself just wrote are not edits of yours.
+  touched(files) {
+    const after = this.ref(AFTER);
+    if (!after) return;
+    const current = this.snapshot();
+    this.setRef(AFTER, this.withEntries(after, files.map((f) => [f, this.entry(current, f)])));
+  }
+
   // Returns a note for Claude about rejects it has not heard of yet.
-  onPrompt() {
+  onPrompt(session) {
     return this.lock(() => {
+      const state = this.state();
       const current = this.snapshot();
       const base = this.ref(BASE);
       const after = this.ref(AFTER);
+      // A tool that never reported back was interrupted: its edits stay up for review.
+      const interrupted = !!state.running[session];
+      delete state.running[session];
       if (!base) this.setRef(BASE, current);
-      else if (after) {
-        const pending = this.paths(base, after);
-        this.setRef(BASE, this.withEntries(current, pending.map((f) => [f, this.entry(base, f)])));
+      else if (after && !interrupted && !Object.keys(state.running).length) {
+        if (state.precise) this.absorb(current, state);
+        else {
+          // Older hooks: absorb your edits to files that have nothing pending.
+          const pending = this.paths(base, after);
+          this.setRef(BASE, this.withEntries(current, pending.map((f) => [f, this.entry(base, f)])));
+        }
       }
       this.setRef(AFTER, current);
+      state.live = state.sessions.includes(session);
+      this.saveState(state);
       return this.takeNotice();
     });
   }
 
-  onTool() {
+  onPreTool(session, id) {
     this.lock(() => {
+      const state = this.state();
+      this.baseline();
+      const current = this.snapshot();
+      if (!Object.keys(state.running).length) this.absorb(current, state);
+      if (!this.ref(AFTER)) this.setRef(AFTER, current);
+      state.precise = state.live = true;
+      if (!state.sessions.includes(session)) state.sessions = [...state.sessions, session].slice(-20);
+      state.running[session] = [...(state.running[session] || []), id];
+      this.saveState(state);
+    });
+  }
+
+  // After a tool call: whatever changed during it is Claude's.
+  onTool(session, id) {
+    this.lock(() => {
+      const state = this.state();
       this.baseline();
       this.setRef(AFTER, this.snapshot());
+      const left = (state.running[session] || []).filter((x) => x !== id);
+      if (left.length) state.running[session] = left;
+      else delete state.running[session];
+      this.saveState(state);
+    });
+  }
+
+  onStop(session) {
+    this.lock(() => {
+      const state = this.state();
+      this.baseline();
+      const current = this.snapshot();
+      const interrupted = !!state.running[session];
+      delete state.running[session];
+      if (state.precise && !interrupted && !Object.keys(state.running).length) this.absorb(current, state);
+      else this.setRef(AFTER, current);
+      this.saveState(state);
     });
   }
 
   changes() {
     return this.lock(() => {
+      this.baseline();
+      this.sync();
       const base = this.baseline();
       const current = this.snapshot();
       const status = this.diff(base, current, '--name-status');
@@ -232,6 +349,10 @@ class Store {
       for (let i = 0; i < status.length; i += 2) {
         list.push({ path: status[i + 1], status: status[i], ...counts.get(status[i + 1]) });
       }
+      const state = this.state();
+      const mixed = state.mixed.filter((f) => list.some((c) => c.path === f));
+      if (mixed.length !== state.mixed.length) this.saveState({ ...state, mixed });
+      list.forEach((c) => (c.mixed = mixed.includes(c.path)));
       return list;
     });
   }
@@ -252,6 +373,7 @@ class Store {
 
   accept(file) {
     this.lock(() => {
+      this.sync();
       const current = this.snapshot();
       this.setRef(BASE, this.withEntries(this.baseline(), [[file, this.entry(current, file)]]));
     });
@@ -262,6 +384,7 @@ class Store {
       const current = this.snapshot();
       this.setRef(BASE, current);
       this.setRef(AFTER, current);
+      this.saveState({ ...this.state(), mixed: [] });
     });
   }
 
@@ -270,7 +393,14 @@ class Store {
   }
 
   rejectFiles(files) {
-    this.lock(() => this.recorded(files, 'whole file', () => files.forEach((f) => this.restore(f))));
+    this.lock(() => {
+      this.sync();
+      try {
+        this.recorded(files, 'whole file', () => files.forEach((f) => this.restore(f)));
+      } finally {
+        this.touched(files);
+      }
+    });
   }
 
   journal() {
@@ -326,9 +456,8 @@ class Store {
         .map((f) => f.path);
       if (conflicts.length && !force) return { conflicts };
       for (const f of last.files) this.write(f.path, f.before);
-      // Keep restored changes pending, so the next prompt does not accept them as your own edits.
-      const after = this.ref(AFTER);
-      if (after) this.setRef(AFTER, this.withEntries(after, last.files.map((f) => [f.path, f.before])));
+      // Restored changes stay pending: they are not edits of yours.
+      this.touched(last.files.map((f) => f.path));
       if (last.told) journal.restored.push(...last.files.map((f) => f.path));
       this.saveJournal(journal);
       this.dropRef(last.id);
@@ -414,6 +543,7 @@ class Store {
 
   acceptHunk(file, hunk) {
     this.lock(() => {
+      this.sync();
       const h = this.findHunk(file, hunk);
       const base = this.baseline();
       const next = lines(this.baseContent(file) || Buffer.alloc(0));
@@ -426,6 +556,7 @@ class Store {
 
   rejectHunk(file, hunk) {
     this.lock(() => {
+      this.sync();
       const h = this.findHunk(file, hunk);
       this.recorded([file], `block at line ${h.newStart + 1}`, () => {
         const next = lines(this.read(file));
@@ -433,6 +564,7 @@ class Store {
         if (!next.length && !this.entry(this.baseline(), file)) fs.rmSync(this.abs(file));
         else fs.writeFileSync(this.safeTarget(file), join(next));
       });
+      this.touched([file]);
     });
   }
 }

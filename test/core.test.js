@@ -166,6 +166,81 @@ put('nested repo/x', '1');
 put('after.txt', '1');
 assert.deepStrictEqual(names(upgraded), ['A after.txt']);
 
+// Your edits are kept apart from Claude's
+const room = path.join(tmp, 'separate');
+fs.mkdirSync(room);
+const w = (f, x) => fs.writeFileSync(path.join(room, f), x);
+const r = (f) => fs.readFileSync(path.join(room, f), 'utf8');
+const body = (o = {}) => Array.from({ length: 12 }, (_, i) => o[i] ?? `line ${i}`).join('\n') + '\n';
+w('code.js', body());
+w('mine.js', 'a\n');
+const t = new Store(room);
+const list = () => t.changes().map((c) => `${c.status} ${c.path}${c.mixed ? ' mixed' : ''}`);
+const claude = (file, content, id = 'x') => { t.onPreTool('s1', id); w(file, content); t.onTool('s1', id); };
+
+t.onPrompt('s1');
+claude('code.js', body({ 1: 'claude 1' }));
+w('mine.js', 'typed between tools\n');
+claude('code.js', body({ 1: 'claude 1', 5: 'claude 5' }));
+t.onStop('s1');
+w('code.js', body({ 1: 'claude 1', 5: 'claude 5', 9: 'my 9' }));
+w('notes.txt', 'my new file\n');
+assert.deepStrictEqual(list(), ['M code.js']);
+assert.strictEqual(t.hunks('code.js').length, 2);
+t.rejectHunk('code.js', t.hunks('code.js')[0]);
+assert.strictEqual(r('code.js'), body({ 5: 'claude 5', 9: 'my 9' }));
+assert.deepStrictEqual(list(), ['M code.js']);
+t.undoReject();
+assert.strictEqual(r('code.js'), body({ 1: 'claude 1', 5: 'claude 5', 9: 'my 9' }));
+assert.strictEqual(t.hunks('code.js').length, 2);
+t.reject('code.js');
+assert.strictEqual(r('code.js'), body({ 9: 'my 9' }));
+assert.strictEqual(r('mine.js'), 'typed between tools\n');
+assert.deepStrictEqual(list(), []);
+
+// Same lines edited by both: kept visible and flagged
+t.onPrompt('s1');
+claude('code.js', body({ 3: 'claude 3', 9: 'my 9' }));
+w('code.js', body({ 3: 'my version of 3', 9: 'my 9' }));
+assert.deepStrictEqual(list(), ['M code.js mixed']);
+t.acceptAll();
+
+// A refresh while a tool is writing must not swallow its edit
+t.onPreTool('s1', 'long');
+w('mine.js', 'written by a running command\n');
+assert.deepStrictEqual(list(), ['M mine.js']);
+t.onTool('s1', 'long');
+assert.deepStrictEqual(list(), ['M mine.js']);
+t.acceptAll();
+
+// Interrupted tool: no report after it, the edit stays up for review
+t.onPreTool('s1', 'cut');
+w('mine.js', 'half done\n');
+t.onPrompt('s1');
+assert.deepStrictEqual(list(), ['M mine.js']);
+t.acceptAll();
+
+// A session with old hooks (no report before tools) is never swallowed
+t.onPrompt('old');
+w('mine.js', 'from an old session\n');
+assert.deepStrictEqual(list(), ['M mine.js']);
+t.onTool('old', '');
+t.onStop('old');
+assert.deepStrictEqual(list(), ['M mine.js']);
+t.acceptAll();
+
+// Older hooks are detected and replaced once
+const { hooksOutdated } = require('../src/hooks-config');
+const conf = path.join(root, '.claude', 'settings.local.json');
+const old = JSON.parse(fs.readFileSync(conf, 'utf8'));
+delete old.hooks.PreToolUse;
+fs.writeFileSync(conf, JSON.stringify(old));
+assert.ok(hooksOutdated(root));
+installHooks(root);
+const fresh = JSON.parse(fs.readFileSync(conf, 'utf8'));
+assert.ok(!hooksOutdated(root) && fresh.hooks.PreToolUse.length === 1 && fresh.hooks.PostToolUse.length === 1);
+assert.deepStrictEqual(fresh.permissions.allow, ['x']);
+
 // Requirement checks
 const { available } = require('../src/requirements');
 const { hasHooks } = require('../src/hooks-config');

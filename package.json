@@ -2,7 +2,7 @@
   "name": "claude-review",
   "displayName": "Claude Review: Accept or Reject Claude Code Changes",
   "description": "Unofficial. Diff viewer to review Claude Code and AI agent changes: accept or reject by block or file, with undo. Not affiliated with Anthropic.",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "publisher": "abhijadav",
   "engines": {
     "vscode": "^1.85.0"

@@ -9,8 +9,12 @@ function installHooks(root) {
   const file = path.join(root, '.claude', 'settings.local.json');
   const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const command = `node "${path.join(bin, 'hook.js')}"`;
+  removeHooks(root); // so an older set is replaced, not added to
+  if (fs.existsSync(file)) Object.assign(settings, { hooks: JSON.parse(fs.readFileSync(file, 'utf8')).hooks });
   settings.hooks = settings.hooks || {};
-  for (const [event, matcher] of [['UserPromptSubmit'], ['PostToolUse', 'Edit|Write|NotebookEdit|Bash'], ['Stop']]) {
+  const tools = 'Edit|Write|NotebookEdit|Bash|mcp__.*';
+  const events = [['UserPromptSubmit'], ['PreToolUse', tools], ['PostToolUse', tools], ['PostToolUseFailure', tools], ['Stop']];
+  for (const [event, matcher] of events) {
     const groups = (settings.hooks[event] = settings.hooks[event] || []);
     if (groups.some((g) => (g.hooks || []).some((h) => h.command === command))) continue;
     groups.push({ ...(matcher && { matcher }), hooks: [{ type: 'command', command }] });
@@ -46,9 +50,16 @@ function hasHooks(root) {
   }
 }
 
+// True when this project has our hooks from an older version.
+function hooksOutdated(root) {
+  if (!hasHooks(root)) return false;
+  const settings = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'settings.local.json'), 'utf8'));
+  return !JSON.stringify(settings.hooks?.PreToolUse || []).includes('hook.js');
+}
+
 function copyRuntime(bin = path.join(HOME_DIR, 'bin')) {
   fs.mkdirSync(bin, { recursive: true });
   for (const name of ['core.js', 'hook.js']) fs.copyFileSync(path.join(__dirname, name), path.join(bin, name));
 }
 
-module.exports = { installHooks, removeHooks, copyRuntime, hasHooks };
+module.exports = { installHooks, removeHooks, copyRuntime, hasHooks, hooksOutdated };
